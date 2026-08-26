@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Solar Car Telemetry</title>
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #131a22; --panel-2: #1a232e; --line: #223040;
+    --text: #e6edf3; --muted: #8b98a5; --accent: #4cc2ff;
+    --ok: #3fb950; --warn: #d29922; --crit: #f85149;
+    --solar: #ffcc4d; --motor: #ff7b72; --batt: #58d366;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: .3px; }
+  .status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.down { background: var(--crit); }
+  .spacer { flex: 1; }
+  .clock { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+
+  main { padding: 20px; display: grid; gap: 16px; max-width: 1200px; margin: 0 auto; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+  }
+  .card h2 {
+    margin: 0 0 12px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px;
+    color: var(--muted); font-weight: 600;
+  }
+  .big { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1; }
+  .unit { font-size: 15px; color: var(--muted); font-weight: 500; }
+  .rows { margin-top: 12px; display: grid; gap: 6px; }
+  .row { display: flex; justify-content: space-between; font-size: 13px; }
+  .row span:first-child { color: var(--muted); }
+  .row span:last-child { font-variant-numeric: tabular-nums; }
+
+  .bar { height: 8px; border-radius: 6px; background: var(--panel-2); overflow: hidden; margin-top: 10px; }
+  .bar > i { display: block; height: 100%; border-radius: 6px; transition: width .4s ease, background .4s; }
+
+  .net.pos { color: var(--ok); } .net.neg { color: var(--crit); }
+
+  /* Alerts */
+  .alerts { display: grid; gap: 8px; }
+  .alert {
+    display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel-2);
+  }
+  .alert .sev { font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 2px 7px; border-radius: 5px; }
+  .alert.info .sev { background: rgba(76,194,255,.15); color: var(--accent); }
+  .alert.warning .sev { background: rgba(210,153,34,.15); color: var(--warn); }
+  .alert.critical { border-color: rgba(248,81,73,.5); }
+  .alert.critical .sev { background: rgba(248,81,73,.18); color: var(--crit); }
+  .alert .msg { flex: 1; }
+  .alert button {
+    background: transparent; border: 1px solid var(--line); color: var(--muted);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px;
+  }
+  .alert button:hover { color: var(--text); border-color: var(--muted); }
+  .empty { color: var(--muted); font-size: 13px; padding: 4px 2px; }
+
+  canvas { width: 100%; height: 70px; display: block; margin-top: 10px; }
+  .mono { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <h1>☀️ Solar Car Telemetry</h1>
+  <div class="status"><span id="dot" class="dot"></span><span id="conn">connecting…</span></div>
+  <div class="spacer"></div>
+  <div class="clock" id="clock">—</div>
+</header>
+
+<main>
+  <div class="grid">
+    <!-- Battery -->
+    <div class="card">
+      <h2>Battery</h2>
+      <div><span class="big" id="soc">—</span><span class="unit"> % SoC</span></div>
+      <div class="bar"><i id="socbar" style="width:0%;background:var(--batt)"></i></div>
+      <div class="rows">
+        <div class="row"><span>Voltage</span><span id="b_v">—</span></div>
+        <div class="row"><span>Current</span><span id="b_a">—</span></div>
+        <div class="row"><span>Temp</span><span id="b_t">—</span></div>
+        <div class="row"><span>State</span><span id="b_chg">—</span></div>
+      </div>
+    </div>
+
+    <!-- Solar -->
+    <div class="card">
+      <h2>Solar Array</h2>
+      <div><span class="big" id="s_w" style="color:var(--solar)">—</span><span class="unit"> W</span></div>
+      <canvas id="solarChart" width="400" height="70"></canvas>
+      <div class="rows">
+        <div class="row"><span>Voltage</span><span id="s_v">—</span></div>
+        <div class="row"><span>Panel temp</span><span id="s_t">—</span></div>
+        <div class="row"><span>Efficiency</span><span id="s_e">—</span></div>
+      </div>
+    </div>
+
+    <!-- Motor -->
+    <div class="card">
+      <h2>Motor</h2>
+      <div><span class="big" id="m_kph">—</span><span class="unit"> km/h</span></div>
+      <canvas id="speedChart" width="400" height="70"></canvas>
+      <div class="rows">
+        <div class="row"><span>Power</span><span id="m_w">—</span></div>
+        <div class="row"><span>Current</span><span id="m_a">—</span></div>
+        <div class="row"><span>Temp</span><span id="m_t">—</span></div>
+      </div>
+    </div>
+
+    <!-- Energy -->
+    <div class="card">
+      <h2>Energy Balance</h2>
+      <div><span class="big net mono" id="net">—</span><span class="unit"> W net</span></div>
+      <div class="rows">
+        <div class="row"><span>Solar in</span><span id="e_in">—</span></div>
+        <div class="row"><span>Motor out</span><span id="e_out">—</span></div>
+        <div class="row"><span>Est. range</span><span id="e_range">—</span></div>
+        <div class="row"><span>Status</span><span id="e_status">—</span></div>
+      </div>
+    </div>
+
+    <!-- Location -->
+    <div class="card">
+      <h2>Location</h2>
+      <div class="rows">
+        <div class="row"><span>Latitude</span><span id="l_lat" class="mono">—</span></div>
+        <div class="row"><span>Longitude</span><span id="l_lon" class="mono">—</span></div>
+        <div class="row"><span>Altitude</span><span id="l_alt">—</span></div>
+        <div class="row"><span>Heading</span><span id="l_hdg">—</span></div>
+        <div class="row"><span>GPS speed</span><span id="l_spd">—</span></div>
+      </div>
+    </div>
+
+    <!-- Driver -->
+<div class="card">
+  <h2>Driver Information</h2>
+
+  <div style="margin-bottom:12px;">
+
+  <label for="driverSelect">Current Driver</label>
+
+  <select
+      id="driverSelect"
+      style="
+          width:100%;
+          margin-top:6px;
+          padding:8px;
+          border-radius:6px;
+          background:#1a232e;
+          color:white;
+          border:1px solid #223040;
+      ">
+  </select>
+
+</div>
+
+  <div class="rows">
+    <div class="row">
+      <span>Name</span>
+      <span id="d_name">—</span>
+    </div>
+
+    <div class="row">
+      <span>Status</span>
+      <span id="d_status">—</span>
+    </div>
+
+    <div class="row">
+      <span>Heart Rate</span>
+      <span id="d_hr">—</span>
+    </div>
+
+    <div class="row">
+      <span>Hydration</span>
+      <span id="d_hydration">—</span>
+    </div>
+
+    <div class="row">
+      <span>Fatigue</span>
+      <span id="d_fatigue">—</span>
+    </div>
+
+    <div class="row">
+      <span>Driving Time</span>
+      <span id="d_time">—</span>
+    </div>
+
+    <div class="row">
+    <span>Distance</span>
+    <span id="d_distance">—</span>
+    </div>
+
+    <div class="row">
+      <span>Helmet</span>
+      <span id="d_helmet">—</span>
+    </div>
+
+    <div
+    id="driverWarning"
+    style="
+        margin-top:15px;
+        padding:10px;
+        border-radius:8px;
+        background:#143d1b;
+        color:#7CFC90;
+        font-weight:bold;
+        text-align:center;
+    ">
+    Driver OK
+    </div>
+
+  </div>
+</div>
+
+<!-- Strategy Recommendation -->
+<div class="card">
+  <h2>Strategy Recommendation</h2>
+
+  <div style="margin-bottom:12px;">
+    <span
+      id="strategyPriority"
+      style="
+        display:inline-block;
+        padding:6px 12px;
+        border-radius:8px;
+        font-weight:bold;
+      ">
+      LOW
+    </span>
+
+    <span
+      id="strategyCode"
+      style="
+        margin-left:10px;
+        color:#9aa7b3;
+        font-size:14px;">
+      STR-001
+    </span>
+  </div>
+
+  <div
+    id="strategyTitle"
+    style="
+      font-size:22px;
+      font-weight:bold;">
+    Vehicle Operating Normally
+  </div>
+
+  <div
+    id="strategyReason"
+    style="
+      margin-top:12px;
+      color:#b9c4cf;">
+    All monitored systems are operating normally.
+  </div>
+
+  <div
+    id="strategyAction"
+    style="
+      margin-top:14px;
+      color:#7CFC90;
+      font-weight:bold;">
+    Continue the current race strategy.
+  </div>
+
+</div>
+
+    <!-- Safety -->
+    <div class="card">
+      <h2>Cockpit Safety</h2>
+      <div><span class="big" id="co2">—</span><span class="unit"> ppm CO₂</span></div>
+      <div class="bar"><i id="co2bar" style="width:0%;background:var(--ok)"></i></div>
+      <div class="rows">
+        <div class="row"><span>Cabin temp</span><span id="c_t">—</span></div>
+        <div class="row"><span>Humidity</span><span id="c_h">—</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alerts -->
+  <div class="card">
+    <h2>Active Alerts</h2>
+    <div class="alerts" id="alerts"><div class="empty">No active alerts.</div></div>
+  </div>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, d = 1) => (n === null || n === undefined ? "—" : Number(n).toFixed(d));
+
+  // ---- tiny sparkline ----
+  function Spark(canvas, color, cap = 60) {
+    const ctx = canvas.getContext("2d");
+    const data = [];
+    function draw() {
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (data.length < 2) return;
+      const min = Math.min(...data), max = Math.max(...data), span = max - min || 1;
+      ctx.beginPath();
+      data.forEach((v, i) => {
+        const x = (i / (cap - 1)) * w;
+        const y = h - ((v - min) / span) * (h - 8) - 4;
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+      const lx = ((data.length - 1) / (cap - 1)) * w;
+      const ly = h - ((data[data.length - 1] - min) / span) * (h - 8) - 4;
+      ctx.beginPath(); ctx.arc(lx, ly, 2.5, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+    }
+    return { push(v) { data.push(v); if (data.length > cap) data.shift(); draw(); } };
+  }
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const solarSpark = Spark($("solarChart"), css("--solar") || "#ffcc4d");
+  const speedSpark = Spark($("speedChart"), css("--motor") || "#ff7b72");
+
+  // ---- render a snapshot ----
+  function render(s) {
+    const b = s.battery, so = s.solar, m = s.motor, l = s.location, sf = s.safety, e = s.energy;
+
+    $("soc").textContent = fmt(b.state_of_charge_pct, 0);
+    $("socbar").style.width = Math.max(0, Math.min(100, b.state_of_charge_pct)) + "%";
+    $("socbar").style.background = b.state_of_charge_pct <= 10 ? css("--crit")
+      : b.state_of_charge_pct <= 25 ? css("--warn") : css("--batt");
+    $("b_v").textContent = fmt(b.voltage_v) + " V";
+    $("b_a").textContent = fmt(b.current_a) + " A";
+    $("b_t").textContent = fmt(b.temperature_c) + " °C";
+    $("b_chg").textContent = b.charging ? "⚡ charging" : "discharging";
+
+    $("s_w").textContent = fmt(so.power_w, 0);
+    $("s_v").textContent = fmt(so.voltage_v) + " V";
+    $("s_t").textContent = fmt(so.panel_temp_c) + " °C";
+    $("s_e").textContent = fmt(so.efficiency_pct) + " %";
+    solarSpark.push(so.power_w);
+
+    $("m_kph").textContent = fmt(m.speed_kph, 0);
+    $("m_w").textContent = fmt(m.power_w, 0) + " W";
+    $("m_a").textContent = fmt(m.current_a) + " A";
+    $("m_t").textContent = fmt(m.temperature_c) + " °C";
+    speedSpark.push(m.speed_kph);
+
+    const net = $("net");
+    net.textContent = (e.net_w > 0 ? "+" : "") + fmt(e.net_w, 0);
+    net.classList.toggle("pos", e.net_w >= 0);
+    net.classList.toggle("neg", e.net_w < 0);
+    $("e_in").textContent = fmt(e.solar_in_w, 0) + " W";
+    $("e_out").textContent = fmt(e.motor_out_w, 0) + " W";
+    $("e_range").textContent = fmt(e.estimated_range_km, 0) + " km";
+    $("e_status").textContent = e.net_w >= 0 ? "gaining charge" : "losing charge";
+
+    $("l_lat").textContent = fmt(l.latitude, 5);
+    $("l_lon").textContent = fmt(l.longitude, 5);
+    $("l_alt").textContent = fmt(l.altitude_m, 0) + " m";
+    $("l_hdg").textContent = fmt(l.heading_deg, 0) + "°";
+    $("l_spd").textContent = fmt(l.speed_kph) + " km/h";
+
+    $("co2").textContent = fmt(sf.co2_ppm, 0);
+    const co2pct = Math.min(100, (sf.co2_ppm / 3000) * 100);
+    $("co2bar").style.width = co2pct + "%";
+    $("co2bar").style.background = sf.co2_ppm >= 2500 ? css("--crit")
+      : sf.co2_ppm >= 1500 ? css("--warn") : css("--ok");
+    $("c_t").textContent = fmt(sf.cabin_temp_c) + " °C";
+    $("c_h").textContent = fmt(sf.cabin_humidity_pct) + " %";
+
+    $("clock").textContent = new Date(s.timestamp).toLocaleTimeString();
+  }
+
+// ---- driver information ----
+
+async function loadDrivers() {
+
+    try {
+
+        const res = await fetch("/api/driver/all");
+        const drivers = await res.json();
+
+        const select = $("driverSelect");
+
+        select.innerHTML = "";
+
+        drivers.forEach(driver => {
+
+            const option = document.createElement("option");
+
+            option.value = driver.driver_id;
+            option.textContent = driver.driver_name;
+
+            select.appendChild(option);
+
+        });
+
+    } catch (err) {
+
+        console.log("Unable to load drivers");
+
+    }
+
+}
+
+async function refreshDriver() {
+  try {
+    const res = await fetch("/api/driver");
+    const d = await res.json();
+
+    const select = $("driverSelect");
+
+    if (select.value != d.driver_id)
+        select.value = d.driver_id;
+
+    $("d_name").textContent = d.driver_name;
+    $("d_status").textContent = d.status;
+    $("d_hr").textContent = d.heart_rate_bpm + " bpm";
+    $("d_hydration").textContent = d.hydration_pct + " %";
+    $("d_fatigue").textContent = d.fatigue_pct + " %";
+    $("d_time").textContent = d.stint_time_minutes + " minutes";
+    $("d_distance").textContent = d.distance_km.toFixed(1) + " km";
+    $("d_helmet").textContent = d.helmet_connected 
+        ? "Connected"
+        : "Disconnected";
+
+        const warning = $("driverWarning");
+
+if (d.distance_km >= 100) {
+
+    warning.style.background = "#5c3b00";
+    warning.style.color = "#FFD700";
+
+    warning.innerHTML =
+        "Driver Change Recommended<br>Current stint has reached 100 km.";
+
+}
+else {
+
+    warning.style.background = "#143d1b";
+    warning.style.color = "#7CFC90";
+
+    warning.innerHTML = "Driver OK";
+
+}
+
+  } catch (_) {
+    console.log("Driver information unavailable");
+  }
+}
+
+async function refreshStrategy() {
+
+    try {
+
+        const res = await fetch("/api/strategy");
+        const strategy = await res.json();
+
+        $("strategyCode").textContent = strategy.code;
+        $("strategyTitle").textContent = strategy.title;
+        $("strategyReason").textContent = strategy.reason;
+        $("strategyAction").textContent = strategy.recommended_action;
+
+        const priority = $("strategyPriority");
+        priority.textContent = strategy.priority;
+
+        if (strategy.priority === "LOW") {
+            priority.style.background = "#143d1b";
+            priority.style.color = "#7CFC90";
+        }
+        else if (strategy.priority === "MEDIUM") {
+            priority.style.background = "#5c4a00";
+            priority.style.color = "#FFD700";
+        }
+        else if (strategy.priority === "HIGH") {
+            priority.style.background = "#5a2d00";
+            priority.style.color = "#FFA500";
+        }
+        else {
+            priority.style.background = "#5a0000";
+            priority.style.color = "#FF7070";
+        }
+
+    }
+    catch {
+
+        console.log("Strategy unavailable");
+
+    }
+
+}
+
+  // ---- alerts (polled; ack via REST) ----
+  async function refreshAlerts() {
+    try {
+      const res = await fetch("/api/alerts?active=true");
+      const list = await res.json();
+      const box = $("alerts");
+      if (!list.length) { box.innerHTML = '<div class="empty">No active alerts.</div>'; return; }
+      box.innerHTML = "";
+      for (const a of list) {
+        const el = document.createElement("div");
+        el.className = "alert " + a.severity;
+        el.innerHTML =
+          `<span class="sev">${a.severity}</span>` +
+          `<span class="msg">${a.message}</span>` +
+          `<button data-id="${a.id}">Ack</button>`;
+        el.querySelector("button").onclick = async (ev) => {
+          await fetch(`/api/alerts/${encodeURIComponent(ev.target.dataset.id)}/acknowledge`, { method: "POST" });
+          refreshAlerts();
+        };
+        box.appendChild(el);
+      }
+    } catch (_) { /* keep last view on transient error */ }
+  }
+
+  // ---- websocket with auto-reconnect ----
+  function connect() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws/telemetry`);
+    ws.onopen = () => { $("dot").className = "dot live"; $("conn").textContent = "live"; };
+    ws.onmessage = (ev) => { try { render(JSON.parse(ev.data)); } catch (_) {} };
+    ws.onclose = () => {
+      $("dot").className = "dot down"; $("conn").textContent = "reconnecting…";
+      setTimeout(connect, 1500);
+    };
+    ws.onerror = () => ws.close();
+  }
+
+  connect();
+
+  refreshAlerts();
+  setInterval(refreshAlerts, 3000);
+
+  loadDrivers();
+
+refreshDriver();
+refreshStrategy();
+
+setInterval(refreshDriver, 3000);
+setInterval(refreshStrategy, 3000);
+
+$("driverSelect").addEventListener("change", async function () {
+
+    await fetch("/api/driver/select/" + this.value, {
+        method: "POST"
+    });
+
+    refreshDriver();
+
+});
+
+})();
+</script>
+</body>
+</html>
